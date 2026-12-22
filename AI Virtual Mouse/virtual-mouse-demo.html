@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>AI Virtual Mouse – Gesture Simulator</title>
+<meta name="claude:search" content="Interactive simulator of an AI virtual mouse. A synthetic 21-landmark hand skeleton is classified into gestures (move, left click pinch, right click, double click, scroll) using the same logic as the Python MediaPipe and PyAutoGUI app, and drives a virtual cursor on a mock screen with buttons and a scrollable list. No webcam needed.">
+<style>
+:root{--bg:#f4f6fa;--card:#fff;--text:#14202e;--muted:#5b6b7c;--line:#d8e0ea;--accent:#7c4dff;--cam:#1b2230;--hot:#fff3c4;
+box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#10141c;--card:#171d28;--text:#e8edf5;--muted:#93a1b5;--line:#2a3445;--accent:#9c7bff;--cam:#0b0f16;--hot:#4a4220}}
+:root[data-theme="dark"]{--bg:#10141c;--card:#171d28;--text:#e8edf5;--muted:#93a1b5;--line:#2a3445;--accent:#9c7bff;--cam:#0b0f16;--hot:#4a4220}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;line-height:1.45}
+main{max-width:980px;margin:0 auto;padding:16px}
+h1{font-size:1.4rem;margin:0}
+.sub{color:var(--muted);margin:2px 0 12px;font-size:.9rem}
+.note{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:9px 12px;font-size:.85rem;color:var(--muted);margin-bottom:12px}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+@media(max-width:760px){.grid{grid-template-columns:1fr}}
+.panel{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px}
+.panel h2{font-size:.8rem;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);margin:0 0 8px}
+canvas{display:block;width:100%;border-radius:8px;background:var(--cam);touch-action:none;cursor:crosshair}
+.seg{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.seg button{border:1px solid var(--line);background:transparent;color:var(--text);border-radius:8px;padding:7px 10px;font-size:.85rem;cursor:pointer}
+.seg button.on{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:600}
+#det{margin-top:8px;font-weight:700}
+#screen{position:relative;height:340px;border-radius:8px;border:1px solid var(--line);overflow:hidden;background:var(--bg);padding:12px;display:flex;flex-direction:column;gap:10px}
+.t{border:2px dashed var(--line);border-radius:10px;padding:10px;font-weight:600;user-select:none}
+.t.hot{background:var(--hot);border-color:var(--accent)}
+.row{display:flex;gap:10px;flex-wrap:wrap}.row .t{flex:1;min-width:120px}
+#list{height:96px;overflow:auto;border:2px dashed var(--line);border-radius:10px;padding:6px 10px}
+#list div{padding:3px 0;border-bottom:1px solid var(--line)}
+#cur{position:absolute;left:0;top:0;width:0;height:0;pointer-events:none;z-index:5}
+#cur::before{content:"";position:absolute;left:0;top:0;border-left:7px solid transparent;border-right:7px solid transparent;border-bottom:18px solid var(--accent);transform:rotate(-25deg);transform-origin:0 0;filter:drop-shadow(0 1px 2px rgba(0,0,0,.4))}
+.rip{position:absolute;width:26px;height:26px;margin:-13px 0 0 -13px;border:3px solid var(--accent);border-radius:50%;animation:rip .5s forwards;pointer-events:none}
+@keyframes rip{from{opacity:1;transform:scale(.3)}to{opacity:0;transform:scale(1.6)}}
+#log{font-size:.82rem;color:var(--muted);margin-top:8px;min-height:3.6em}
+</style>
+</head>
+<body>
+<main>
+<h1>🖐️ AI Virtual Mouse: Gesture Simulator</h1>
+<p class="sub">Same gesture logic as the Python app (21 landmarks → classifier → mouse actions), driven by a synthetic hand instead of a webcam.</p>
+<div class="note">Move your mouse (or drag your finger) inside the <b>camera view</b> to act as your index fingertip, and pick a gesture below or press keys <b>1–6</b>. The real app uses a webcam, MediaPipe and PyAutoGUI to control your actual cursor, which a web page cannot do.</div>
+
+<div class="grid">
+  <div class="panel">
+    <h2>Camera view (simulated)</h2>
+    <canvas id="cam" width="640" height="480"></canvas>
+    <div class="seg" id="seg"></div>
+    <div id="det"></div>
+  </div>
+  <div class="panel">
+    <h2>Virtual screen</h2>
+    <div id="screen">
+      <div class="row">
+        <div class="t" data-act="left" id="bL">Left-click me: <span>0</span></div>
+        <div class="t" data-act="double" id="bD">Double-click me: <span>0</span></div>
+        <div class="t" data-act="right" id="bR">Right-click me: <span>0</span></div>
+      </div>
+      <div id="list" data-scroll></div>
+      <div id="cur"></div>
+    </div>
+    <div id="log"></div>
+  </div>
+</div>
+</main>
+
+<script>
+const $ = id => document.getElementById(id);
+const cam = $("cam"), g = cam.getContext("2d"), scr = $("screen"), cur = $("cur");
+const GEST = [
+  ["MOVE", "1 Move", ["index"], null], ["LEFT_CLICK", "2 Left click (pinch)", ["middle", "ring", "pinky"], "index"],
+  ["RIGHT_CLICK", "3 Right click", ["index", "ring", "pinky"], "middle"], ["SCROLL", "4 Scroll (V)", ["index", "middle"], null],
+  ["DOUBLE_CLICK", "5 Double click (3 fingers)", ["index", "middle", "ring"], null], ["IDLE", "6 Rest (fist)", [], null]
+];
+const COLOR = { MOVE: "#27c46b", LEFT_CLICK: "#ff9a1f", RIGHT_CLICK: "#2f9bff", SCROLL: "#d34bd8", DOUBLE_CLICK: "#ff4d4d", IDLE: "#9aa5b5" };
+const CONN = [[0,1],[1,2],[2,3],[3,4],[0,5],[5,6],[6,7],[7,8],[5,9],[9,10],[10,11],[11,12],[9,13],[13,14],[14,15],[15,16],[13,17],[0,17],[17,18],[18,19],[19,20]];
+
+// ---------- gesture classifier (port of gestures.py)
+const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+const PIP_TIP = { index: [6, 8], middle: [10, 12], ring: [14, 16], pinky: [18, 20] };
+function classify(lm) {
+  const hs = dist(lm[0], lm[9]);
+  if (dist(lm[4], lm[8]) / hs < 0.30) return "LEFT_CLICK";
+  if (dist(lm[4], lm[12]) / hs < 0.30) return "RIGHT_CLICK";
+  const up = n => dist(lm[PIP_TIP[n][1]], lm[0]) > dist(lm[PIP_TIP[n][0]], lm[0]);
+  const p = [up("index"), up("middle"), up("ring"), up("pinky")].join();
+  return p === "true,false,false,false" ? "MOVE" : p === "true,true,false,false" ? "SCROLL" : p === "true,true,true,false" ? "DOUBLE_CLICK" : "IDLE";
+}
+
+// ---------- synthetic hand (same geometry as test_gestures.py)
+const MCP = { index: [-70, -300], middle: [0, -320], ring: [60, -300], pinky: [110, -250] }, BASE = { index: 5, middle: 9, ring: 13, pinky: 17 };
+function makeHand(up, pinch) {
+  const lm = Array(21).fill(null); lm[0] = [0, 0];
+  for (const n in BASE) {
+    const ext = up.includes(n), st = ext ? [[0,0],[0,-100],[0,-170],[0,-240]] : [[0,0],[0,-80],[0,-30],[0,0]];
+    st.forEach((s, i) => lm[BASE[n] + i] = [MCP[n][0] + s[0], MCP[n][1] + s[1]]);
+  }
+  lm[1] = [-60, -60]; lm[2] = [-130, -130]; lm[3] = [-180, -190]; lm[4] = [-220, -240];
+  if (pinch) { const t = lm[BASE[pinch] + 3]; lm[4] = [t[0] + 8, t[1] + 8]; }
+  return lm;
+}
+
+// ---------- state
+let gi = 0, ptr = [320, 240], prevPtr = [320, 240], prevG = "IDLE", lastAct = 0;
+let cx = 0, cy = 0, label = "IDLE";
+const counts = { left: 0, double: 0, right: 0 };
+const logs = [];
+
+for (let i = 0; i < 20; i++) { const d = document.createElement("div"); d.textContent = "List item " + (i + 1) + " (scroll with the V gesture)"; $("list").appendChild(d); }
+GEST.forEach((G, i) => {
+  const b = document.createElement("button"); b.textContent = G[1];
+  b.onclick = () => setG(i); $("seg").appendChild(b);
+});
+function setG(i) { gi = i; [...$("seg").children].forEach((b, k) => b.classList.toggle("on", k === i)); }
+setG(0);
+addEventListener("keydown", e => { const n = parseInt(e.key); if (n >= 1 && n <= 6) setG(n - 1); });
+
+cam.addEventListener("pointermove", e => {
+  const b = cam.getBoundingClientRect();
+  ptr = [(e.clientX - b.left) * 640 / b.width, (e.clientY - b.top) * 480 / b.height];
+});
+cam.addEventListener("pointerdown", e => { cam.setPointerCapture(e.pointerId); cam.dispatchEvent(new PointerEvent("pointermove", e)); });
+
+function note(t) { logs.unshift(t); logs.length = Math.min(logs.length, 3); $("log").innerHTML = logs.join("<br>"); }
+function ripple() { const r = document.createElement("div"); r.className = "rip"; r.style.left = cx + "px"; r.style.top = cy + "px"; scr.appendChild(r); setTimeout(() => r.remove(), 500); }
+function targetAt() {
+  const b = scr.getBoundingClientRect();
+  const el = document.elementFromPoint(b.left + cx, b.top + cy);
+  return el && scr.contains(el) ? el.closest("[data-act],[data-scroll]") : null;
+}
+function fire(kind) {
+  const t = targetAt(); ripple();
+  const names = { left: "Left click", double: "Double click", right: "Right click" };
+  if (t && t.dataset.act === kind) {
+    counts[kind]++; t.querySelector("span").textContent = counts[kind];
+    note("✅ " + names[kind] + " on “" + t.textContent.split(":")[0] + "”");
+  } else note("• " + names[kind] + " at (" + Math.round(cx) + ", " + Math.round(cy) + "): nothing there to " + kind + "-click");
+}
+
+// ---------- main loop
+function frame() {
+  const [name, , up, pinch] = GEST[gi];
+  const sw = scr.clientWidth, sh = scr.clientHeight, M = 100;
+  const lmRel = makeHand(up, pinch), s = 0.5;
+  const off = [ptr[0] - lmRel[8][0] * s, ptr[1] - lmRel[8][1] * s];
+  const lm = lmRel.map(p => [off[0] + p[0] * s, off[1] + p[1] * s]);        // pixel coords, index tip under the pointer
+  label = classify(lm);                                                      // gesture comes from the landmarks, not the button
+
+  // cursor: MOVE maps the active box to the screen with exponential smoothing; other gestures freeze it
+  if (label === "MOVE") {
+    const tx = Math.min(sw - 2, Math.max(2, (ptr[0] - M) / (640 - 2 * M) * sw));
+    const ty = Math.min(sh - 2, Math.max(2, (ptr[1] - M) / (480 - 2 * M) * sh));
+    cx += (tx - cx) / 5; cy += (ty - cy) / 5;
+  }
+  if (label === "SCROLL") $("list").scrollTop += (prevPtr[1] - ptr[1]) * 1.2;
+
+  const now = performance.now();
+  if (label !== prevG && now - lastAct > 350) {
+    if (label === "LEFT_CLICK") fire("left"); else if (label === "RIGHT_CLICK") fire("right"); else if (label === "DOUBLE_CLICK") fire("double");
+    lastAct = now;
+  }
+  prevG = label; prevPtr = ptr.slice();
+
+  cur.style.transform = "translate(" + cx + "px," + cy + "px)";
+  document.querySelectorAll(".t").forEach(e => e.classList.remove("hot"));
+  const t = targetAt(); if (t && t.classList.contains("t")) t.classList.add("hot");
+
+  // draw camera view
+  g.clearRect(0, 0, 640, 480);
+  g.strokeStyle = "#ff3df0"; g.lineWidth = 2; g.strokeRect(M, M, 640 - 2 * M, 480 - 2 * M);
+  g.strokeStyle = COLOR[label]; g.lineWidth = 3;
+  CONN.forEach(([a, b]) => { g.beginPath(); g.moveTo(...lm[a]); g.lineTo(...lm[b]); g.stroke(); });
+  g.fillStyle = "#fff"; lm.forEach(p => { g.beginPath(); g.arc(p[0], p[1], 5, 0, 7); g.fill(); });
+  g.fillStyle = COLOR[label]; g.font = "bold 26px system-ui,sans-serif"; g.fillText(label, 14, 34);
+  $("det").innerHTML = "Classifier output: <span style='color:" + COLOR[label] + "'>" + label + "</span>";
+  requestAnimationFrame(frame);
+}
+cx = scr.clientWidth / 2; cy = scr.clientHeight / 2;
+note("Pick a gesture, move inside the camera view, then try Left click on the first box.");
+frame();
+</script>
+</body>
+</html>
